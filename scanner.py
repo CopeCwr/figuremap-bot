@@ -308,6 +308,9 @@ RIGHT_ARM = {"rs", "rc", "rh"}
 ARM_TYPES = LEFT_ARM | RIGHT_ARM
 RAISED_Y = -52      # un brazo cuya parte superior queda por encima de esta altura está levantado (junto a la cabeza)
 HIDDEN_RATIO = 0.85  # un brazo lejano levantado que queda tapado casi del todo se dibuja delante
+# Brazo lejano por DELANTE del torso solo en prendas con brazos voluminosos y completos (armaduras). En el resto el
+# brazo lejano va detrás del torso, como en el juego. Se reconoce por una palabra del nombre de la prenda.
+FAR_ARM_FRONT_KEYWORDS = ("armor",)
 MIRROR_FULL = {"drk"}   # beber: las direcciones 4, 5 y 6 se muestran como espejo exacto de 2, 1 y 0
 MIRROR_OF = {4: 2, 5: 1, 6: 0}   # direcciones que Habbo dibuja como espejo de otra
 MIRROR_AXIS2 = 67                # 2 x el eje central del avatar (x ≈ 33,5)
@@ -570,13 +573,23 @@ def _build_row(action: str, dirs: dict, decoders: dict, offsets: dict, base: dic
             except Exception:
                 return 0
 
-        # Si la lib trae el brazo lejano casi tan ancho como el cercano (no recortado, como en una armadura),
-        # no es un trocito que asoma detrás del torso: se dibuja como el resto de piezas.
+        # Armaduras: el brazo lejano viene completo y voluminoso (casi tan ancho como el cercano) y se dibuja
+        # como el resto de piezas, no detrás del torso. Las camisetas y chaquetas normales no entran aquí.
+        def lib_is_armor(lib):
+            for k in parts:
+                if k[1] // 100000 == lib:
+                    entry = parts[k].get(0) or parts[k][min(parts[k])]
+                    return any(w in entry[1].lower() for w in FAR_ARM_FRONT_KEYWORDS)
+            return False
+
         complete_far = {}
         for lib in {k[1] // 100000 for k in parts if k[0] in ARM_TYPES}:
+            if not (action in ("std", "sit", "wlk") and lib_is_armor(lib)):
+                complete_far[lib] = False
+                continue
             fw = max([width_of(k) for k in parts if k[1] // 100000 == lib and k[0] in far] or [0])
             nw = max([width_of(k) for k in parts if k[1] // 100000 == lib and k[0] in near] or [0])
-            complete_far[lib] = (action in ("std", "sit", "wlk") and fw >= 3 and nw >= 3 and fw >= 0.65 * nw)
+            complete_far[lib] = fw >= 3 and nw >= 3 and fw >= 0.65 * nw
 
         def z(k, far=far, near=near):
             if k[0] == "mcu" or (k[0] == "pt" and action != "sit"):
