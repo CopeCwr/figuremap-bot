@@ -311,6 +311,10 @@ HIDDEN_RATIO = 0.85  # un brazo lejano levantado que queda tapado casi del todo 
 # Brazo lejano por DELANTE del torso solo en prendas con brazos voluminosos y completos (armaduras). En el resto el
 # brazo lejano va detrás del torso, como en el juego. Se reconoce por una palabra del nombre de la prenda.
 FAR_ARM_FRONT_KEYWORDS = ("armor",)
+# Objetos grandes (sombrillas...) que traen una "ventana" rectangular transparente sobre la cabeza del personaje: en vez
+# de ver la cabeza recortada a través del hueco, se dibuja entera por delante del objeto.
+ITEM_WINDOW_HEAD_FRONT = True
+HEAD_TYPES = ("hd", "fc", "ey", "ea", "fa", "hr", "hrb", "he", "ha")
 MIRROR_FULL = {"drk"}   # beber: las direcciones 4, 5 y 6 se muestran como espejo exacto de 2, 1 y 0
 MIRROR_OF = {4: 2, 5: 1, 6: 0}   # direcciones que Habbo dibuja como espejo de otra
 MIRROR_AXIS2 = 67                # 2 x el eje central del avatar (x ≈ 33,5)
@@ -507,7 +511,7 @@ def _build_row(action: str, dirs: dict, decoders: dict, offsets: dict, base: dic
                 if ptype in ("mcl", "mcr"):
                     # Objeto en la mano: si el estado ya lo trae visible en la otra mano, no se duplica
                     other = ("mcr" if ptype == "mcl" else "mcl", key[1])
-                    if other in parts:
+                    if other in own:   # solo piezas PROPIAS del estado, no las que ya se completaron desde "de pie"
                         entry = parts[other].get(0) or parts[other][min(parts[other])]
                         try:
                             if _visible_pixels(decoders[entry[1]]()) >= 4:
@@ -543,6 +547,37 @@ def _build_row(action: str, dirs: dict, decoders: dict, offsets: dict, base: dic
         head_boxes = [b for b in (box_of(k) for k in parts if k[0] == "hd") if b]
         head_box = ((min(b[0] for b in head_boxes), min(b[1] for b in head_boxes),
                      max(b[2] for b in head_boxes), max(b[3] for b in head_boxes)) if head_boxes else None)
+
+        def has_window(k):
+            """¿La pieza (objeto de la mano) tiene un hueco rectangular transparente dentro de la zona de la cabeza?"""
+            if not head_box or k[1] // 100000 == 0 or not k[0].startswith("mc"):
+                return False
+            b = box_of(k)
+            if b is None:
+                return False
+            ix0, iy0 = max(b[0], head_box[0]), max(b[1], head_box[1])
+            ix1, iy1 = min(b[2], head_box[2]), min(b[3], head_box[3])
+            if ix1 - ix0 < 8 or iy1 - iy0 < 8:
+                return False
+            entry = parts[k].get(0) or parts[k][min(parts[k])]
+            try:
+                im = decoders[entry[1]]()
+            except Exception:
+                return False
+            if k in flipped:
+                im = ImageOps.mirror(im)
+            region = im.getchannel("A").crop((ix0 - b[0], iy0 - b[1], ix1 - b[0], iy1 - b[1]))
+            opaque = region.point(lambda a: 255 if a > ALPHA_MIN else 0)
+            hole = region.point(lambda a: 255 if a <= ALPHA_MIN else 0)
+            if opaque.histogram()[255] < 40:
+                return False
+            hb = hole.getbbox()
+            if not hb:
+                return False
+            hw, hh = hb[2] - hb[0], hb[3] - hb[1]
+            return hw >= 10 and hh >= 5 and hole.histogram()[255] >= 0.9 * hw * hh
+
+        head_window = ITEM_WINDOW_HEAD_FRONT and any(has_window(k) for k in parts)
 
         def raised(k):
             """Brazo levantado: su parte superior sube de la altura del cuello o tapa buena parte de la cabeza."""
@@ -594,6 +629,8 @@ def _build_row(action: str, dirs: dict, decoders: dict, offsets: dict, base: dic
         def z(k, far=far, near=near):
             if k[0] == "mcu" or (k[0] == "pt" and action != "sit"):
                 return -5   # objeto/mascota "por debajo": detrás de todo, incluso de los brazos lejanos
+            if head_window and k[0] in HEAD_TYPES:
+                return len(Z_ORDER) + 0.5 + Z_ORDER.index(k[0]) / 100   # cabeza entera por delante del objeto con ventana
             side = "L" if k[0] in LEFT_ARM else "R" if k[0] in RIGHT_ARM else None
             if side and side_raised[side] and (k[0] in near or front_all):
                 return len(Z_ORDER) - 0.5 + zi(k[0])   # brazo levantado cercano: delante de la cabeza, entero
